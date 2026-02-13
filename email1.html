@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Quản lý Email Online - Export</title>
+
+<script src="https://www.gstatic.com/firebasejs/9.6.11/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.11/firebase-database-compat.js"></script>
+
+<style>
+body {font-family:sans-serif;background:#f0f2f5;display:flex;flex-direction:column;align-items:center;padding:20px}
+textarea,input,button{font-size:16px;width:90%;max-width:340px;margin-top:10px;padding:12px;border-radius:6px;border:1px solid #ccc;box-sizing:border-box}
+button{background:#007bff;color:white;border:none;cursor:pointer}
+button:hover{background:#0056b3}
+
+.input-container{display:flex;gap:10px;align-items:center;width:90%;max-width:340px}
+#manualCopyButton{max-width:60px}
+
+#copyButton{font-size:20px;padding:18px;width:95%;max-width:380px;background:#28a745}
+#copyButton:hover{background:#1c7c31}
+
+#deleteListButton{background:#dc3545}
+#deleteListButton:hover{background:#a71d2a}
+#clearLogsButton{background:#ffc107;color:black}
+
+#customToast{position:fixed;top:-100px;left:0;width:100%;background:#343a40;color:white;text-align:center;padding:16px;font-size:18px;font-weight:bold;transition:top .4s}
+#customToast.show{top:0}
+#customToast.success{background:#28a745}
+#customToast.error{background:#d93025}
+</style>
+</head>
+
+<body>
+
+<div id="customToast"></div>
+
+<h3>📨 Quản lý danh sách Email Online — Export</h3>
+
+<textarea id="emailListInput" placeholder="Dán email, text rác, phân cách bất kỳ" rows="4"></textarea>
+<button id="addListButton">➕ Thêm Email Vào Danh Sách</button>
+<button id="deleteListButton">🗑️ Xóa Danh Sách Email</button>
+
+<div class="input-container">
+  <input type="text" id="emailOutput" placeholder="Email sẽ xuất hiện ở đây" readonly>
+  <button id="manualCopyButton">📋</button>
+</div>
+
+<p id="count">📊 Số email còn lại: 0</p>
+
+<button id="copyButton">📋 Lấy & Copy Email</button>
+<button id="clearLogsButton">🧹 Clear Log Copy</button>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyAGL7CndIQsIDMm9EO9l2MFCJVC-0R0hys",
+  authDomain: "laymail-f5c96.firebaseapp.com",
+  databaseURL: "https://laymail-f5c96-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "laymail-f5c96",
+  storageBucket: "laymail-f5c96.appspot.com",
+  messagingSenderId: "456474490544",
+  appId: "1:456474490544:web:64d07ef8d703ad2d4f2d75"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const emailRef = db.ref("emails");
+const logRef = db.ref("copyLogs");
+
+let emailList = [];
+let nextEmail = null; // ✅ email prefetch cho iPhone
+
+const deviceId = localStorage.deviceId || (localStorage.deviceId = "dev_" + Math.random().toString(36).slice(2));
+
+function toast(msg,type){
+  const t=document.getElementById("customToast");
+  t.textContent=msg;
+  t.className="show "+(type||"");
+  setTimeout(()=>t.className="",3000);
+}
+
+function extractEmails(t){
+  return [...new Set((t||"").split(/[\s,;|]+/)
+    .filter(e=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    .map(e=>e.toLowerCase()))];
+}
+
+// 🔄 luôn giữ sẵn email đầu tiên để copy ngay
+emailRef.on("value", s=>{
+  emailList = s.val() || [];
+  document.getElementById("count").textContent =
+    "📊 Số email còn lại: " + emailList.length;
+  nextEmail = emailList[0] || null;
+});
+
+addListButton.onclick=()=>{
+  const arr=extractEmails(emailListInput.value);
+  if(!arr.length) return toast("Không có email hợp lệ","error");
+  emailRef.transaction(c=>{
+    c=c||[];
+    arr.forEach(e=>!c.includes(e)&&c.push(e));
+    return c;
+  });
+  emailListInput.value="";
+  toast("Đã thêm email","success");
+};
+
+deleteListButton.onclick=()=>{
+  if(confirm("Xóa toàn bộ email?")) emailRef.set([]);
+};
+
+clearLogsButton.onclick=()=>{
+  if(confirm("Xóa log copy?")) logRef.set([]);
+};
+
+async function takeEmail(){
+  let chosen=null;
+  await emailRef.transaction(l=>{
+    if(!l||!l.length) return l;
+    chosen=l[0];
+    l.shift();
+    return l;
+  });
+  return chosen;
+}
+
+// COPY chuẩn PC + Mobile
+async function forceCopy(text){
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {}
+  }
+  const input=document.getElementById("emailOutput");
+  input.value=text;
+  input.removeAttribute("readonly");
+  input.focus();
+  input.select();
+  input.setSelectionRange(0,99999);
+  let ok=false;
+  try{ ok=document.execCommand("copy"); }catch(e){}
+  input.setAttribute("readonly",true);
+  return ok;
+}
+
+manualCopyButton.onclick=async()=>{
+  if(!emailOutput.value) return;
+  const ok=await forceCopy(emailOutput.value);
+  if(ok){
+    logRef.push({deviceId,email:emailOutput.value,time:Date.now()});
+    toast("Đã copy","success");
+  }else toast("Không copy được","error");
+};
+
+// ✅ iPhone: copy ngay trong click, sau đó mới async xóa
+copyButton.onclick = async () => {
+  if (!nextEmail) return toast("Hết email","error");
+
+  const ok = await forceCopy(nextEmail);
+  if (!ok) return toast("❌ Không thể copy","error");
+
+  const copied = nextEmail;
+  emailOutput.value = copied;
+
+  toast("✅ Đã lấy & copy email","success");
+  logRef.push({deviceId, email: copied, time: Date.now()});
+
+  // xóa trên Firebase sau
+  await takeEmail();
+};
+</script>
+
+</body>
+</html>
